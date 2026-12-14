@@ -157,7 +157,8 @@ def _make_joint_state(features: dict) -> JointState | None:
         return None
 
     px, py, theta = float(robot_pose[0]), float(robot_pose[1]), float(robot_pose[2])
-    vx, vy = float(robot_state[2]), float(robot_state[3])
+    speed = float(robot_state[2])
+    vx, vy = speed * np.cos(theta), speed * np.sin(theta)
     gx, gy = float(goal_pose[0]), float(goal_pose[1])
 
     self_state = FullState(px, py, vx, vy, _ROBOT_RADIUS, gx, gy, _V_PREF, theta)
