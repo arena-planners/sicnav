@@ -38,13 +38,15 @@ _ROBOT_RADIUS: float = 0.3
 _HUMAN_RADIUS: float = 0.30
 _V_PREF: float = 0.9
 _MAX_SPEED: float = 0.95
-_MAX_NUM_HUMS: int = 2
+_WARMUP_NUM_HUMS: int = 2
 _DUMMY_HUMAN_DIST: float = 50.0
 _DUMMY_HUMAN_SPACING: float = 5.0
 _WARMUP_GOAL_DIST: float = 5.0
 _REBUILD_DIST: float = 1.0
 _wall_range: float = 0.0
 _max_walls: int = 0
+_max_humans: int = 0
+_num_hums: int = _WARMUP_NUM_HUMS
 
 _policy: CollisionAvoidMPC | None = None
 _pending_scenario_reset: bool = True
@@ -104,8 +106,8 @@ def _dummy_human_state(px: float, py: float, gx: float, gy: float, slot: int) ->
 def _pad_human_states(
     human_states: list[ObservableState], px: float, py: float, gx: float, gy: float
 ) -> list[ObservableState]:
-    padded = list(human_states[:_MAX_NUM_HUMS])
-    while len(padded) < _MAX_NUM_HUMS:
+    padded = list(human_states[:_num_hums])
+    while len(padded) < _num_hums:
         padded.append(_dummy_human_state(px, py, gx, gy, len(padded)))
     return padded
 
@@ -203,13 +205,21 @@ def _make_joint_state(features: dict) -> JointState | None:
         dist = float(np.hypot(hpx - px, hpy - py))
         humans.append((dist, ObservableState(hpx, hpy, hvx, hvy, _HUMAN_RADIUS)))
     humans.sort(key=lambda t: t[0])
-    human_states = _pad_human_states([h for _, h in humans[:_MAX_NUM_HUMS]], px, py, gx, gy)
+    human_states = _pad_human_states([h for _, h in humans[:_num_hums]], px, py, gx, gy)
 
     return JointState(
         self_state=self_state,
         human_states=human_states,
         static_obs=nearby_walls(features.get("walls"), px, py),
     )
+
+
+def episode_num_hums(features: dict) -> int:
+    """People the MPC models this episode: `max_humans`, or with 0 everyone present at its start."""
+    if _max_humans > 0:
+        return _max_humans
+    peds = features.get("pedestrians")
+    return max(1, 0 if peds is None else len(peds))
 
 
 def _raw_walls(walls: np.ndarray | None) -> np.ndarray:
@@ -230,8 +240,13 @@ def _needs_rebuild(raw: np.ndarray, px: float, py: float, static_obs: list, epis
 
 def step(features: dict) -> list[float]:
     """Map features to a SICNav bilevel-MPC action, return [v, omega]."""
-    global _pending_scenario_reset, _built
+    global _pending_scenario_reset, _built, _num_hums
     policy = _ensure_policy()
+
+    resize = False
+    if _pending_scenario_reset and episode_num_hums(features) != _num_hums:
+        _num_hums = policy.num_hums = episode_num_hums(features)
+        resize = True
 
     joint_state = _make_joint_state(features)
     if joint_state is None:
@@ -239,10 +254,10 @@ def step(features: dict) -> list[float]:
 
     px, py = joint_state.self_state.px, joint_state.self_state.py
     raw = _raw_walls(features.get("walls"))
-    if _needs_rebuild(raw, px, py, joint_state.static_obs, _pending_scenario_reset):
+    if resize or _needs_rebuild(raw, px, py, joint_state.static_obs, _pending_scenario_reset):
         policy.init_mpc(_human_tracking_state(policy, joint_state))
         _built = (np.array([px, py]), raw.copy(), joint_state.static_obs)
-        logging.info("sicnav: MPC built with %d of %d walls", len(joint_state.static_obs), len(raw))
+        logging.info("sicnav: MPC built for %d people with %d of %d walls", _num_hums, len(joint_state.static_obs), len(raw))
         _pending_scenario_reset = True
     joint_state = JointState(
         self_state=joint_state.self_state,
@@ -267,9 +282,10 @@ def step(features: dict) -> list[float]:
 
 
 def on_init(config: dict) -> None:
-    global _wall_range, _max_walls
+    global _wall_range, _max_walls, _max_humans
     _wall_range = float(config.get("wall_range_m", 0.0))
     _max_walls = int(config.get("max_walls", 0))
+    _max_humans = int(config.get("max_humans", 0))
 
 
 def on_reset(episode_id: str, initial_state: dict | None) -> None:

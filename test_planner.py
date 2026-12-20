@@ -29,7 +29,7 @@ def test_the_manifest_default_is_every_wall() -> None:
     import yaml
 
     manifest = yaml.safe_load((planner._HERE / "planner.yaml").read_text())
-    assert manifest["config"] == {"wall_range_m": 0.0, "max_walls": 0}
+    assert manifest["config"] == {"wall_range_m": 0.0, "max_walls": 0, "max_humans": 0}
     assert manifest["observations"]["datasources"]["walls"]["type"] == "visualization_msgs/MarkerArray"
 
 
@@ -39,3 +39,12 @@ def test_people_reach_the_mpc_at_the_radius_of_the_authors_simulator() -> None:
     env = configparser.ConfigParser(inline_comment_prefixes=("#",))
     env.read(planner._HERE / "configs" / "env.config")
     assert planner._HUMAN_RADIUS == env.getfloat("humans", "radius")
+
+
+def test_the_mpc_models_everyone_present_at_the_episode_start_by_default() -> None:
+    peds = np.zeros((3, 5))
+    planner.on_init({"max_humans": 0})
+    assert planner.episode_num_hums({"pedestrians": peds}) == 3
+    assert planner.episode_num_hums({"pedestrians": None}) == 1
+    planner.on_init({"max_humans": 2})
+    assert planner.episode_num_hums({"pedestrians": peds}) == 2
