@@ -35,7 +35,7 @@ from sicnav.policy.campc import CollisionAvoidMPC  # noqa: E402
 
 _TIME_STEP: float = 0.25
 _ROBOT_RADIUS: float = 0.3
-_HUMAN_RADIUS: float = 0.35
+_HUMAN_RADIUS: float = 0.30
 _V_PREF: float = 0.9
 _MAX_SPEED: float = 0.95
 _MAX_NUM_HUMS: int = 2

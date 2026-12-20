@@ -31,3 +31,11 @@ def test_the_manifest_default_is_every_wall() -> None:
     manifest = yaml.safe_load((planner._HERE / "planner.yaml").read_text())
     assert manifest["config"] == {"wall_range_m": 0.0, "max_walls": 0}
     assert manifest["observations"]["datasources"]["walls"]["type"] == "visualization_msgs/MarkerArray"
+
+
+def test_people_reach_the_mpc_at_the_radius_of_the_authors_simulator() -> None:
+    import configparser
+
+    env = configparser.ConfigParser(inline_comment_prefixes=("#",))
+    env.read(planner._HERE / "configs" / "env.config")
+    assert planner._HUMAN_RADIUS == env.getfloat("humans", "radius")
