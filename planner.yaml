@@ -1,6 +1,10 @@
 action_type: differential_drive
 sensor_needs: []
 
+config:
+  wall_range_m: 0.0
+  max_walls: 0
+
 depends:
   global_plan: true
 
@@ -33,6 +37,11 @@ observations:
       type: nav_msgs/Path
       params:
         topic: plan
+
+    walls:
+      type: visualization_msgs/MarkerArray
+      params:
+        topic: world_markers
 
     costmap:
       type: nav_msgs/OccupancyGrid

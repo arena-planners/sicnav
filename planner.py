@@ -14,6 +14,7 @@ import os
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 import configparser
+import logging
 import pathlib
 import sys
 
@@ -41,9 +42,13 @@ _MAX_NUM_HUMS: int = 2
 _DUMMY_HUMAN_DIST: float = 50.0
 _DUMMY_HUMAN_SPACING: float = 5.0
 _WARMUP_GOAL_DIST: float = 5.0
+_REBUILD_DIST: float = 1.0
+_wall_range: float = 0.0
+_max_walls: int = 0
 
 _policy: CollisionAvoidMPC | None = None
 _pending_scenario_reset: bool = True
+_built: tuple[np.ndarray, np.ndarray, list] | None = None
 
 
 class _DummyEnv:
@@ -147,6 +152,33 @@ def _ensure_policy() -> CollisionAvoidMPC:
     return _policy
 
 
+def nearby_walls(walls: np.ndarray | None, px: float, py: float) -> list[list[tuple[float, float]]]:
+    """Every wall as the authors pass them, or with `wall_range` the `max_walls` nearest, clipped to that disk."""
+    if walls is None or len(walls) == 0:
+        return []
+    if _wall_range <= 0.0:
+        return [[(float(x0), float(y0)), (float(x1), float(y1))] for x0, y0, x1, y1 in np.asarray(walls).reshape(-1, 4)]
+    centre = np.array([px, py])
+    found: list[tuple[float, list[tuple[float, float]]]] = []
+    for x0, y0, x1, y1 in np.asarray(walls, dtype=np.float64).reshape(-1, 4):
+        start, direction = np.array([x0, y0]), np.array([x1 - x0, y1 - y0])
+        length2 = float(direction @ direction)
+        if length2 < 1e-12:
+            continue
+        t_near = float(np.clip((centre - start) @ direction / length2, 0.0, 1.0))
+        dist = float(np.linalg.norm(start + t_near * direction - centre))
+        if dist > _wall_range:
+            continue
+        b = float(direction @ (start - centre))
+        c = float((start - centre) @ (start - centre)) - _wall_range**2
+        root = np.sqrt(max(b * b - length2 * c, 0.0))
+        t0, t1 = max(0.0, (-b - root) / length2), min(1.0, (-b + root) / length2)
+        p0, p1 = start + t0 * direction, start + t1 * direction
+        found.append((dist, [(float(p0[0]), float(p0[1])), (float(p1[0]), float(p1[1]))]))
+    found.sort(key=lambda item: item[0])
+    return [segment for _, segment in (found[:_max_walls] if _max_walls > 0 else found)]
+
+
 def _make_joint_state(features: dict) -> JointState | None:
     robot_pose = features.get("robot_pose")
     robot_state = features.get("robot_state")
@@ -176,18 +208,47 @@ def _make_joint_state(features: dict) -> JointState | None:
     return JointState(
         self_state=self_state,
         human_states=human_states,
-        static_obs=[],
+        static_obs=nearby_walls(features.get("walls"), px, py),
     )
+
+
+def _raw_walls(walls: np.ndarray | None) -> np.ndarray:
+    return np.zeros((0, 4)) if walls is None else np.asarray(walls, dtype=np.float64).reshape(-1, 4)
+
+
+def _needs_rebuild(raw: np.ndarray, px: float, py: float, static_obs: list, episode_start: bool) -> bool:
+    built_static = _built[2] if _built is not None else []
+    if not static_obs and not built_static:
+        return False
+    if _built is None or episode_start:
+        return True
+    built_pose, built_raw, _ = _built
+    if raw.shape != built_raw.shape or not np.allclose(raw, built_raw):
+        return True
+    return _wall_range > 0.0 and float(np.hypot(px - built_pose[0], py - built_pose[1])) > _REBUILD_DIST
 
 
 def step(features: dict) -> list[float]:
     """Map features to a SICNav bilevel-MPC action, return [v, omega]."""
-    global _pending_scenario_reset
+    global _pending_scenario_reset, _built
     policy = _ensure_policy()
 
     joint_state = _make_joint_state(features)
     if joint_state is None:
         return [0.0, 0.0]
+
+    px, py = joint_state.self_state.px, joint_state.self_state.py
+    raw = _raw_walls(features.get("walls"))
+    if _needs_rebuild(raw, px, py, joint_state.static_obs, _pending_scenario_reset):
+        policy.init_mpc(_human_tracking_state(policy, joint_state))
+        _built = (np.array([px, py]), raw.copy(), joint_state.static_obs)
+        logging.info("sicnav: MPC built with %d of %d walls", len(joint_state.static_obs), len(raw))
+        _pending_scenario_reset = True
+    joint_state = JointState(
+        self_state=joint_state.self_state,
+        human_states=joint_state.human_states,
+        static_obs=_built[2] if _built is not None else [],
+    )
 
     if _pending_scenario_reset:
         tracking_state = _human_tracking_state(policy, joint_state)
@@ -205,6 +266,12 @@ def step(features: dict) -> list[float]:
     return [max(0.0, min(_MAX_SPEED, v)), omega]
 
 
+def on_init(config: dict) -> None:
+    global _wall_range, _max_walls
+    _wall_range = float(config.get("wall_range_m", 0.0))
+    _max_walls = int(config.get("max_walls", 0))
+
+
 def on_reset(episode_id: str, initial_state: dict | None) -> None:
     global _pending_scenario_reset
     _pending_scenario_reset = True
@@ -213,4 +280,4 @@ def on_reset(episode_id: str, initial_state: dict | None) -> None:
 if __name__ == "__main__":
     manifest = load_manifest(_HERE / "planner.yaml")
     _ensure_policy()
-    main_loop(step, manifest=manifest, on_reset=on_reset)
+    main_loop(step, manifest=manifest, on_reset=on_reset, on_init=on_init)
