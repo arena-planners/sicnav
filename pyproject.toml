@@ -2,18 +2,18 @@
 name = "arena_planners_sicnav"
 version = "0.0.0"
 description = "SICNav (bilevel-MPC) planner adapter for arena_planners bridge."
-requires-python = ">=3.8,<3.9"
+requires-python = "==3.12.*"
 dependencies = [
     "arena_planners",
     "casadi==3.7.0",
-    "numpy==1.24.4",
-    "cython==0.29.33",
+    "numpy~=2.5",
+    "cython~=3.3",
     "setuptools",
     "wheel",
     "scipy>=1.7",
-    "pyyaml==6.0.2",
-    "easydict==1.13",
-    "matplotlib==3.7.5",
+    "pyyaml~=6.0",
+    "easydict~=1.13",
+    "matplotlib~=3.11",
     "pandas",
     "tqdm",
 ]
